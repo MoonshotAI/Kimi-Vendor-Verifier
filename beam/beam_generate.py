@@ -314,6 +314,9 @@ def main() -> None:
                         help="build messages and print stats without sending requests")
     args = parser.parse_args()
 
+    if args.concurrency < 1:
+        parser.error("--concurrency must be at least 1")
+
     if not args.api_key and not args.dry_run:
         sys.exit("missing API key: pass --api-key or export BEAM_API_KEY")
 

@@ -444,6 +444,9 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=0, help="only judge first N rows")
     args = parser.parse_args()
 
+    if args.concurrency < 1:
+        parser.error("--concurrency must be at least 1")
+
     if not args.judge_api_key:
         sys.exit("missing judge API key: pass --judge-api-key or export JUDGE_API_KEY")
 

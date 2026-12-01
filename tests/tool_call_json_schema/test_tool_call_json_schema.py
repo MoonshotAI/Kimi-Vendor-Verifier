@@ -20,8 +20,10 @@ from tests.helper import get_thinking_extra_body, token_kwarg
 from tests.tool_call_json_schema.validator import (
     REQUEST_MODES,
     ValidatorCase,
+    extract_tool_arguments,
     is_object_parameter_schema,
     load_cases,
+    reassemble_stream,
     select_cases,
     send_tool_schema,
     validate_arguments,
@@ -188,3 +190,117 @@ def test_tool_schema_walle_go_case_rejected(
         "schema" in str(exc_info.value).lower()
         or "parameters" in str(exc_info.value).lower()
     )
+
+
+_PATTERN_NO_TRUNCATION_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "keyword": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\S",
+            "description": "检索关键字，例如：消耗",
+        },
+        "model_name": {
+            "type": "string",
+            "description": "语义模型中文名，无 pattern 对照字段",
+        },
+    },
+    "required": ["keyword", "model_name"],
+}
+
+
+@pytest.mark.parametrize("mode", REQUEST_MODES)
+def test_tool_pattern_does_not_truncate_to_first_char(
+    client: openai.Client,
+    model: str,
+    mode: str,
+) -> None:
+    """Unanchored pattern \\S must not be treated as ^\\S$ (single char)."""
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "请调用 semantic_search_metrics 工具查询指标：keyword 传「消耗」，"
+                    "model_name 传「客户视角全流量转化表」。两个参数都必须传完整字符串，"
+                    "不要只传首字。"
+                ),
+            }
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "semantic_search_metrics",
+                    "description": "按关键字在指定语义模型内搜索指标定义。",
+                    "parameters": _PATTERN_NO_TRUNCATION_SCHEMA,
+                },
+            }
+        ],
+        stream=mode == "stream",
+        **token_kwarg(1024),
+    )
+    if mode == "stream":
+        arguments, message = reassemble_stream(
+            response, tool_name="semantic_search_metrics"
+        )
+    else:
+        arguments, message = extract_tool_arguments(
+            response, tool_name="semantic_search_metrics"
+        )
+
+    assert arguments is not None, f"[{mode}] {message}"
+    parsed = json.loads(arguments)
+    assert parsed.get("keyword") == "消耗", (
+        f"[{mode}] keyword was truncated or altered (expected full string): {arguments}"
+    )
+    assert parsed.get("model_name") == "客户视角全流量转化表", (
+        f"[{mode}] model_name was truncated or altered: {arguments}"
+    )
+
+
+_PATTERN_LOOKBEHIND_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "fact": {"type": "string", "pattern": "(?<=a)b"},
+    },
+    "required": ["fact"],
+}
+
+
+@pytest.mark.parametrize("mode", REQUEST_MODES)
+def test_tool_pattern_lookbehind_accepted(
+    client: openai.Client,
+    model: str,
+    mode: str,
+) -> None:
+    """Fixed-length lookbehind (?<=a)b is accepted and enforced."""
+    response = client.chat.completions.create(
+        model=model,
+        messages=[
+            {"role": "user", "content": "Call record_fact with fact set to ab."}
+        ],
+        tools=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "record_fact",
+                    "description": "Record a fact.",
+                    "parameters": _PATTERN_LOOKBEHIND_SCHEMA,
+                },
+            }
+        ],
+        stream=mode == "stream",
+        **token_kwarg(256),
+    )
+    if mode == "stream":
+        arguments, message = reassemble_stream(response, tool_name="record_fact")
+    else:
+        arguments, message = extract_tool_arguments(response, tool_name="record_fact")
+
+    assert arguments is not None, f"[{mode}] {message}"
+    valid, detail = validate_arguments(_PATTERN_LOOKBEHIND_SCHEMA, arguments)
+    assert valid, f"[{mode}] {detail}; arguments={arguments}"
+    assert json.loads(arguments).get("fact") == "ab", f"[{mode}] {arguments}"

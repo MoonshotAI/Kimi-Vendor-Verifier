@@ -458,7 +458,9 @@ def get_field(value: Any, name: str) -> Any:
     return getattr(value, name, None)
 
 
-def extract_tool_arguments(completion: Any) -> tuple[str | None, str]:
+def extract_tool_arguments(
+    completion: Any, tool_name: str = TOOL_NAME
+) -> tuple[str | None, str]:
     choices = get_field(completion, "choices") or []
     if not choices:
         return None, "response has no choices"
@@ -480,32 +482,34 @@ def extract_tool_arguments(completion: Any) -> tuple[str | None, str]:
         function = get_field(tool_call, "function")
         name = get_field(function, "name")
         tool_call_names.append(str(name))
-        if name != TOOL_NAME:
+        if name != tool_name:
             continue
 
         arguments = get_field(function, "arguments")
         if arguments is None:
-            return None, f"tool call {TOOL_NAME} did not include function.arguments"
+            return None, f"tool call {tool_name} did not include function.arguments"
         if isinstance(arguments, str):
-            return arguments, f"tool call {TOOL_NAME} returned arguments"
+            return arguments, f"tool call {tool_name} returned arguments"
         return json.dumps(arguments, ensure_ascii=False), (
-            f"tool call {TOOL_NAME} returned non-string arguments"
+            f"tool call {tool_name} returned non-string arguments"
         )
 
     return (
         None,
-        f"response did not include {TOOL_NAME} tool call; "
+        f"response did not include {tool_name} tool call; "
         f"tool_calls={', '.join(tool_call_names)}",
     )
 
 
-def reassemble_stream(stream: Any) -> tuple[str | None, str]:
+def reassemble_stream(
+    stream: Any, tool_name: str = TOOL_NAME
+) -> tuple[str | None, str]:
     """Iterate streaming chunks and rebuild the target tool call.
 
     OpenAI-style streaming delivers ``tool_calls`` as deltas keyed by ``index``;
     ``function.name`` typically arrives first and ``function.arguments`` is
     concatenated across chunks. We reassemble per index, then look for the
-    entry whose accumulated name equals ``TOOL_NAME``.
+    entry whose accumulated name equals ``tool_name``.
     """
     by_index: dict[int, dict[str, str]] = {}
     finish_reason: str | None = None
@@ -554,15 +558,15 @@ def reassemble_stream(stream: Any) -> tuple[str | None, str]:
     for idx in sorted(by_index):
         entry = by_index[idx]
         seen_names.append(entry["name"])
-        if entry["name"] == TOOL_NAME:
+        if entry["name"] == tool_name:
             return entry["arguments"], (
-                f"streamed tool call {TOOL_NAME} reassembled from "
+                f"streamed tool call {tool_name} reassembled from "
                 f"{chunk_count} chunk(s)"
             )
 
     return (
         None,
-        f"streamed response did not include {TOOL_NAME} tool call; "
+        f"streamed response did not include {tool_name} tool call; "
         f"tool_calls={', '.join(seen_names)}",
     )
 

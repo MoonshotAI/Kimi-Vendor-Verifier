@@ -13,10 +13,17 @@ import argparse
 import os
 import sys
 from dataclasses import dataclass
+from enum import Enum, auto
 from typing import Any
 
 import httpx
 from openai import BadRequestError, OpenAI
+
+
+class _RequestOutcome(Enum):
+    ACCEPTED = auto()
+    BAD_REQUEST = auto()
+    ERROR = auto()
 
 
 @dataclass
@@ -56,8 +63,8 @@ def make_request(
     thinking: bool,
     think_mode: str = "kimi",
     extra_params: dict | None = None,
-) -> tuple[bool, str]:
-    """Send test request. Returns (success, message)."""
+) -> tuple[_RequestOutcome, str]:
+    """Send a test request and classify its outcome."""
     kwargs = {
         "model": model,
         "messages": [{"role": "user", "content": "Say 'OK' and nothing else."}],
@@ -68,12 +75,12 @@ def make_request(
 
     try:
         response = client.chat.completions.create(**kwargs)
-        content = response.choices[0].message.content[:50] if response.choices else "no content"
-        return True, f"OK: {content}"
+        content = response.choices[0].message.content if response.choices else None
+        return _RequestOutcome.ACCEPTED, f"OK: {(content or 'no content')[:50]}"
     except BadRequestError as e:
-        return False, f"Rejected(400): {e.message}"
+        return _RequestOutcome.BAD_REQUEST, f"Rejected(400): {e.message}"
     except Exception as e:
-        return False, f"Error: {type(e).__name__}: {e}"
+        return _RequestOutcome.ERROR, f"Error: {type(e).__name__}"
 
 
 def test_param_rejected(
@@ -88,10 +95,17 @@ def test_param_rejected(
     if param.wrong_value == default_value:
         return True, "Skip: wrong_value == default_value"
 
-    success, _ = make_request(client, model, thinking, think_mode, {param.name: param.wrong_value})
-    if success:
-        return False, f"❌ FAIL: {param.name}={param.wrong_value} should be rejected"
-    return True, f"✓ PASS: {param.name}={param.wrong_value} correctly rejected"
+    outcome, msg = make_request(
+        client, model, thinking, think_mode, {param.name: param.wrong_value}
+    )
+    if outcome is _RequestOutcome.BAD_REQUEST:
+        return True, f"✓ PASS: {param.name}={param.wrong_value} correctly rejected"
+    if outcome is _RequestOutcome.ERROR:
+        return (
+            False,
+            f"❌ FAIL: could not verify rejection of {param.name}={param.wrong_value}: {msg}",
+        )
+    return False, f"❌ FAIL: {param.name}={param.wrong_value} should be rejected"
 
 
 def test_param_accepted(
@@ -103,8 +117,10 @@ def test_param_accepted(
 ) -> tuple[bool, str]:
     """Test that correct param value is accepted."""
     default_value = param.think_default if thinking else param.non_think_default
-    success, msg = make_request(client, model, thinking, think_mode, {param.name: default_value})
-    if success:
+    outcome, msg = make_request(
+        client, model, thinking, think_mode, {param.name: default_value}
+    )
+    if outcome is _RequestOutcome.ACCEPTED:
         return True, f"✓ PASS: {param.name}={default_value} accepted"
     return False, f"❌ FAIL: {param.name}={default_value} rejected: {msg}"
 
@@ -116,8 +132,8 @@ def test_no_param(
     think_mode: str = "kimi",
 ) -> tuple[bool, str]:
     """Test request without optional params."""
-    success, msg = make_request(client, model, thinking, think_mode)
-    if success:
+    outcome, msg = make_request(client, model, thinking, think_mode)
+    if outcome is _RequestOutcome.ACCEPTED:
         return True, "✓ PASS: request without params succeeded"
     return False, f"❌ FAIL: request without params failed: {msg}"
 

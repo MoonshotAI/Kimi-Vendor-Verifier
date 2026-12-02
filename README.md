@@ -203,9 +203,11 @@ uv run pytest tests/prompt_tokens \
 With `--think-mode opensource`, the suite also sends
 `stream_options: {"include_usage": true}` (open-source servers only emit
 `usage` in streams when asked) and adjusts the expected constants for
-systematic, measured deltas of vLLM serving: +3 for the generation-prefix
-channel marker that the platform tokenism counts as pending, and +1 per
-image placeholder.
+the generation-prefix channel marker that the platform tokenism counts as
+pending (+3 tokens). Images require no additional offset with the K3 rendering
+fix in [vLLM PR #69584](https://github.com/vllm-project/vllm/pull/69584).
+Deployments using the old per-image workaround should disable it; older vLLM
+versions should be upgraded or have that fix backported.
 
 ### Why These Tests Are Not in Inspect-ai
 

@@ -74,6 +74,7 @@ python beam_generate.py \
 | `--temperature` | 1.0 | sampling temperature |
 | `--top-p` | 0.95 | nucleus sampling |
 | `--max-tokens` | 65536 | max output tokens |
+| `--chat-message-overhead` | 17 | estimated framing tokens per message in multi-turn mode |
 | `--thinking-json` | (empty) | extra request body JSON, e.g. thinking config |
 | `--tokenizer` | bundled Kimi-K2.6 | HF id / local path for truncation; empty = no truncation |
 | `--max-context-tokens` | 1048576 | content budget = max-context − max-tokens − 5000 |
@@ -92,12 +93,13 @@ Notes:
   `Assistant: ...` paragraphs separated by blank lines. The probing question
   is appended as the final `User:` paragraph in the same single user message.
   No turn numbers or extra timestamps are added.
-- Multi-turn mode keeps the original content-only truncation. Plain-text mode
-  instead measures the complete rendered user content, including role labels,
-  blank lines and the probing question, and drops whole history messages from
-  the front until that final text fits the budget. It does not reuse the
-  multi-turn content-only truncation; the two modes can retain different
-  amounts of history near the context limit.
+- In multi-turn mode, truncation budgets for the history, the probing question,
+  and the estimated framing of every message. The 17-token default is based on
+  Kimi-K3 user and assistant messages. Set `--chat-message-overhead` to match a
+  different template. The fixed 5,000-token reserve covers remaining overhead.
+- Plain-text mode measures the complete rendered user content, including role
+  labels, blank lines and the probing question. Both modes drop whole history
+  messages from the front as needed to fit their budget.
 - By default the bundled Kimi-K2.6 tokenizer (`tokenizer/`, extracted from the
   official model release) is used; point `--tokenizer` at another HF id /
   local path to match a different model family.

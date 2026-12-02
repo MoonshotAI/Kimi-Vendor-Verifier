@@ -42,8 +42,10 @@ BUILTIN_TOKENIZER_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)),
 # Official BEAM probing-question prefix (no system prompt).
 PROBING_TEMPLATE = "NOTE: Only provide the answer without any explanations. \nQuestion: {question}"
 
-# Reserve budget: chat-template overhead + probing question tokens.
+# Fixed margin for template framing and tokenizer differences.
 RESERVE_TOKENS = 5000
+# Estimated per-message framing for Kimi-K3 user and assistant turns.
+CHAT_MESSAGE_OVERHEAD = 17
 
 
 def load_dataset(chats_file: str, questions_file: str) -> list:
@@ -63,13 +65,14 @@ def load_dataset(chats_file: str, questions_file: str) -> list:
     return docs
 
 
-def truncate_messages(messages: list, max_content_tokens: int, tokenizer) -> list:
-    """Drop messages from the front until the content fits the token budget.
+def truncate_messages(messages: list, max_content_tokens: int, tokenizer,
+                      message_overhead: int) -> list:
+    """Drop messages from the front until the history fits the token budget.
 
     Removes whole messages, keeping the first remaining message a user turn
     (pairs stay intact). Mirrors the truncation used in our lm-harness runs.
     """
-    msg_tokens = [len(tokenizer.encode(m["content"])) for m in messages]
+    msg_tokens = [len(tokenizer.encode(m["content"])) + message_overhead for m in messages]
     total = sum(msg_tokens)
     if total <= max_content_tokens:
         return messages
@@ -140,7 +143,8 @@ def truncate_plain_text_messages(messages: list, probing_text: str,
 
 
 def build_request_messages(doc: dict, tokenizer, max_content_tokens: int,
-                           plain_text: bool = False) -> list:
+                           plain_text: bool = False, *,
+                           chat_message_overhead: int = CHAT_MESSAGE_OVERHEAD) -> list:
     messages = doc["messages"]
     probing_text = PROBING_TEMPLATE.format(question=doc["question"])
     if plain_text:
@@ -150,7 +154,15 @@ def build_request_messages(doc: dict, tokenizer, max_content_tokens: int,
             )
         return [{"role": "user", "content": render_plain_text(messages, probing_text)}]
     if tokenizer is not None:
-        messages = truncate_messages(messages, max_content_tokens, tokenizer)
+        probing_tokens = len(tokenizer.encode(probing_text)) + chat_message_overhead
+        if probing_tokens > max_content_tokens:
+            raise ValueError(
+                f"probing question needs {probing_tokens} tokens, "
+                f"exceeding the chat budget {max_content_tokens}"
+            )
+        messages = truncate_messages(
+            messages, max_content_tokens - probing_tokens, tokenizer, chat_message_overhead,
+        )
     return messages + [{"role": "user", "content": probing_text}]
 
 
@@ -172,17 +184,6 @@ def load_done_keys(output_path: str) -> set:
 
 
 async def generate_one(client, doc: dict, args, extra_body: dict) -> dict:
-    messages = build_request_messages(
-        doc, args._tokenizer, args._max_content_tokens, args.plain_text,
-    )
-    payload = {
-        "model": args.model,
-        "messages": messages,
-        "temperature": args.temperature,
-        "top_p": args.top_p,
-        TOKEN_PARAM: args.max_tokens,
-    }
-
     row = {
         "chat_id": doc["chat_id"],
         "question_type": doc["question_type"],
@@ -196,6 +197,23 @@ async def generate_one(client, doc: dict, args, extra_body: dict) -> dict:
         "prompt_tokens": None,
         "completion_tokens": None,
         "error": None,
+    }
+
+    try:
+        messages = build_request_messages(
+            doc, args._tokenizer, args._max_content_tokens, args.plain_text,
+            chat_message_overhead=args.chat_message_overhead,
+        )
+    except ValueError as error:
+        row["error"] = str(error)
+        return row
+
+    payload = {
+        "model": args.model,
+        "messages": messages,
+        "temperature": args.temperature,
+        "top_p": args.top_p,
+        TOKEN_PARAM: args.max_tokens,
     }
 
     last_err = None
@@ -240,6 +258,7 @@ async def run(args) -> None:
         for d in todo[:3]:
             msgs = build_request_messages(
                 d, args._tokenizer, args._max_content_tokens, args.plain_text,
+                chat_message_overhead=args.chat_message_overhead,
             )
             n_chars = sum(len(m["content"]) for m in msgs)
             print(f"  [{doc_key(d)}] {len(msgs)} messages, {n_chars} chars, "
@@ -304,8 +323,11 @@ def main() -> None:
                              "tokenizer). Pass an empty string to disable "
                              "truncation.")
     parser.add_argument("--max-context-tokens", type=int, default=1048576,
-                        help="model context size; content budget = "
+                        help="model context size; prompt budget = "
                              "max-context-tokens - max-tokens - 5000")
+    parser.add_argument("--chat-message-overhead", type=int, default=CHAT_MESSAGE_OVERHEAD,
+                        help="estimated framing tokens per message in multi-turn "
+                             f"mode (default: {CHAT_MESSAGE_OVERHEAD})")
     parser.add_argument("--plain-text", action="store_true",
                         help="flatten history and probing question into one "
                              "plain-text user message")
@@ -313,6 +335,9 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true",
                         help="build messages and print stats without sending requests")
     args = parser.parse_args()
+
+    if args.chat_message_overhead < 0:
+        parser.error("--chat-message-overhead must be non-negative")
 
     if not args.api_key and not args.dry_run:
         sys.exit("missing API key: pass --api-key or export BEAM_API_KEY")

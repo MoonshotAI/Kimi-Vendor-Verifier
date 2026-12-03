@@ -237,7 +237,8 @@ def _inject_stream(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _parse_sse(body: str) -> Iterator[dict[str, Any]]:
-    for line in body.splitlines():
+    # SSE uses CR/LF line endings; Unicode separators can be JSON string data.
+    for line in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         line = line.strip()
         if not line.startswith("data:"):
             continue

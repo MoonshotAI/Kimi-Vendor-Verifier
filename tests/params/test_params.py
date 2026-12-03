@@ -1,19 +1,20 @@
 """API parameter constraint tests.
 
 Verifies that immutable parameters use their default values and that wrong
-values are rejected by the vendor API. Covers both thinking and non-thinking
-modes.Only test with think-mode kimi, not opensource
+values are rejected by the vendor API. K3 uses reasoning_effort, while legacy
+profiles exercise both thinking and non-thinking modes.
 """
 
 from __future__ import annotations
-import os
+
 from dataclasses import dataclass
 from typing import Any
 
 import openai
 import pytest
 
-from tests.helper import get_thinking_extra_body
+from tests.helper import get_thinking_extra_body, thinking_effort_enabled
+
 
 @dataclass
 class ParamSpec:
@@ -23,10 +24,25 @@ class ParamSpec:
     wrong_value: Any
 
 
+K3_PROFILE = thinking_effort_enabled()
+THINKING_MODES = [True] if K3_PROFILE else [False, True]
+THINKING_IDS = ["thinking" if thinking else "non-thinking" for thinking in THINKING_MODES]
+
+TEMPERATURE_PARAMS = (
+    [
+        ParamSpec("temperature", 1.0, 1.0, 0.6),
+        ParamSpec("temperature", 1.0, 1.0, 0.0),
+    ]
+    if K3_PROFILE
+    else [
+        ParamSpec("temperature", 0.6, 0.6, 1.1),
+        ParamSpec("temperature", 0.0, 0.6, 2.0),
+        ParamSpec("temperature", 1.0, 0.6, -0.1),
+    ]
+)
+
 IMMUTABLE_PARAMS: list[ParamSpec] = [
-    ParamSpec("temperature", 0.6, 0.6, 1.1),
-    ParamSpec("temperature", 0.0, 0.6, 2.0),
-    ParamSpec("temperature", 1.0, 0.6, -0.1),
+    *TEMPERATURE_PARAMS,
     ParamSpec("top_p", 0.95, 0.95, 0.8),
     ParamSpec("presence_penalty", 0, 0, 0.5),
     ParamSpec("frequency_penalty", 0, 0, 0.5),
@@ -50,7 +66,11 @@ def _make_request(
     kwargs: dict[str, Any] = {
         "model": model,
         "messages": [{"role": "user", "content": "Say 'OK' and nothing else."}],
-        "extra_body": get_thinking_extra_body(thinking, think_mode, effort="max"),
+        "extra_body": (
+            {"reasoning_effort": "max"}
+            if K3_PROFILE
+            else get_thinking_extra_body(thinking, think_mode)
+        ),
     }
     if extra_params:
         kwargs.update(extra_params)
@@ -65,7 +85,7 @@ def _make_request(
         return False, f"Error: {type(exc).__name__}: {exc}"
 
 
-@pytest.mark.parametrize("thinking", [False, True], ids=["non-thinking", "thinking"])
+@pytest.mark.parametrize("thinking", THINKING_MODES, ids=THINKING_IDS)
 def test_no_param_succeeds(
     client: openai.Client,
     model: str,
@@ -76,7 +96,7 @@ def test_no_param_succeeds(
     assert success, f"request without optional params failed: {msg}"
 
 
-@pytest.mark.parametrize("thinking", [False, True], ids=["non-thinking", "thinking"])
+@pytest.mark.parametrize("thinking", THINKING_MODES, ids=THINKING_IDS)
 def test_default_param_accepted(
     client: openai.Client,
     model: str,
@@ -92,7 +112,7 @@ def test_default_param_accepted(
 
 
 @pytest.mark.parametrize("param", IMMUTABLE_PARAMS, ids=PARAM_IDS)
-@pytest.mark.parametrize("thinking", [False, True], ids=["non-thinking", "thinking"])
+@pytest.mark.parametrize("thinking", THINKING_MODES, ids=THINKING_IDS)
 def test_wrong_param_rejected(
     client: openai.Client,
     model: str,

@@ -206,6 +206,8 @@ def _parse_judge_score(response: str) -> int:
     """Parse the 3-level score; official code truncates with int(): 0.5 -> 0."""
     try:
         obj = json.loads(response)
+        if not isinstance(obj, dict):
+            return 0
         return int(float(obj.get("score", 0)))
     except (json.JSONDecodeError, TypeError, ValueError):
         pass
@@ -230,6 +232,8 @@ def _parse_judge_score(response: str) -> int:
 def _parse_float_score(response: str) -> float:
     try:
         obj = json.loads(response)
+        if not isinstance(obj, dict):
+            return 0.0
         return float(obj.get("score", 0.0))
     except (json.JSONDecodeError, TypeError, ValueError):
         pass

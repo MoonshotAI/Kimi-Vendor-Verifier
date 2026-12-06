@@ -190,7 +190,7 @@ uv run pytest tests/prompt_tokens \
     -ra -v
 ```
 
-使用 `--think-mode opensource` 时，套件会额外发送 `stream_options: {"include_usage": true}`（开源 server 只在显式请求时才在流中返回 `usage`），并按 vLLM 的系统性、已实测的差异修正期望常量：+3（generation prefix 尾部的通道开启标记，平台 tokenism 计为 pending）、+1/张图片占位符。
+使用 `--think-mode opensource` 时，套件会额外发送 `stream_options: {"include_usage": true}`（开源 server 只在显式请求时才在流中返回 `usage`），并对 generation prefix 尾部的通道开启标记增加 3 个 token（平台 tokenism 将其计为 pending）。包含 [vLLM PR #69584](https://github.com/vllm-project/vllm/pull/69584) 的 K3 渲染修复后，图片不再需要额外偏移。部署中若启用了旧的每图补数逻辑，应将其关闭；旧版 vLLM 应升级或回移该修复。
 
 
 ### 为什么tests 不放在 inspect-ai

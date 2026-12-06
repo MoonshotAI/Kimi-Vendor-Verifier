@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import base64
 import json
+from copy import deepcopy
 from functools import lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import Any
+from unittest.mock import Mock
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import openai
@@ -209,25 +211,7 @@ def _error_message(exc: openai.APIStatusError) -> str:
     return "\n".join(part for part in parts if part)
 
 
-def _count_image_parts(messages: Any) -> int:
-    """Number of image_url content parts across all messages."""
-    if not isinstance(messages, list):
-        return 0
-    count = 0
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        content = msg.get("content")
-        if isinstance(content, list):
-            count += sum(
-                1
-                for part in content
-                if isinstance(part, dict) and part.get("type") == "image_url"
-            )
-    return count
-
-
-def _opensource_expected_prompt_tokens(request: dict[str, Any], expected: int) -> int:
+def _opensource_expected_prompt_tokens(expected: int) -> int:
     """Adjust the tokenism groundtruth for open-source (vLLM) serving.
 
     Systematic, measured deltas against the platform tokenism:
@@ -235,17 +219,17 @@ def _opensource_expected_prompt_tokens(request: dict[str, Any], expected: int) -
     +3   tokenism reports prompt = total - pending, where "pending" is the
          trailing 3-token channel-open marker of the generation prefix
          (<|open|> + response/think + <|sep|>); vLLM counts every token sent.
-    +N   one extra token per image placeholder (N = number of images);
-         measured on all vision cases, root cause under investigation
-         (image placeholder encoding boundary).
+
+    Images need no extra offset: vLLM PR #69584 removed the newline inserted
+    after each K3 image placeholder and preserves content-part order.
+    https://github.com/vllm-project/vllm/pull/69584
 
     (The +38 delta for vLLM's implicit tool_choice="none" internal message
     was retired: vLLM now drops an unexplicitly-provided tool_choice from
     K3's template kwargs, matching the platform -- serve/vllm branch
     wzt/k3-tools-responseformat-fixes.)
     """
-    offset = 3 + _count_image_parts(request.get("messages"))
-    return expected + offset
+    return expected + 3
 
 
 @pytest.mark.parametrize(
@@ -315,7 +299,7 @@ def test_prompt_tokens_match_groundtruth(
     actual, message = _extract_stream_prompt_tokens(stream)
     expected = case["expected_prompt_tokens"]
     if think_mode == "opensource":
-        expected = _opensource_expected_prompt_tokens(request, expected)
+        expected = _opensource_expected_prompt_tokens(expected)
 
     assert actual is not None, (
         f"case {case['id']}: could not read prompt_tokens: {message}"
@@ -326,3 +310,19 @@ def test_prompt_tokens_match_groundtruth(
         f"got {actual}, expected [{expected}, {allowed_max}] "
         f"(diff {actual - expected:+d})"
     )
+
+
+@pytest.mark.parametrize("think_mode", ["kimi", "opensource"])
+@pytest.mark.parametrize("case", CASES, ids=CASE_IDS)
+def test_prompt_token_groundtruth_accepts_reference_usage(
+    monkeypatch: pytest.MonkeyPatch, think_mode: str, case: dict[str, Any]
+) -> None:
+    """Reference usage passes for text and images without a vendor endpoint."""
+    # Image encoding does not affect the expected count. Keep fixture URLs to
+    # avoid resizing images in this offline check, while still copying requests.
+    monkeypatch.setattr(__name__ + "._materialize_image_fixtures", deepcopy)
+    client = Mock()
+    actual = case["expected_prompt_tokens"] + (3 if think_mode == "opensource" else 0)
+    client.chat.completions.create.return_value = [{"usage": {"prompt_tokens": actual}}]
+
+    test_prompt_tokens_match_groundtruth(client, "reference-model", think_mode, case)

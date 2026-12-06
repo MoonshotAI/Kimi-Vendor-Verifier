@@ -64,6 +64,7 @@ python beam_generate.py \
 | `--temperature` | 1.0 | 采样 temperature |
 | `--top-p` | 0.95 | nucleus sampling 参数 |
 | `--max-tokens` | 65536 | 最大输出 token 数 |
+| `--chat-message-overhead` | 17 | 多轮模式中每条消息的模板开销估算 |
 | `--thinking-json` | （空） | 额外请求 body JSON，例如 thinking 配置 |
 | `--tokenizer` | bundled Kimi-K2.6 | 用于截断的 HF id 或本地 tokenizer 路径；为空表示不截断 |
 | `--max-context-tokens` | 1048576 | 内容预算 = max-context - max-tokens - 5000 |
@@ -77,7 +78,8 @@ python beam_generate.py \
 
 - 默认 Prompt 保留原来的多轮 messages 形式（无 system prompt），末尾追加 probing question，并使用官方前缀 `NOTE: Only provide the answer without any explanations.`。
 - 使用 `--plain-text` 时，历史会按 `User: ...`、`Assistant: ...` 段落以空行连接成纯文本，probing question 作为最后一个 `User:` 段落追加；整个 Prompt 只有一条 user message，不添加轮次编号或额外时间信息。
-- 多轮模式保留原来的正文截断逻辑。纯文本模式改为计算最终渲染后的完整 user content，包括角色标签、空行和 probing question；如果最终文本超预算，就从开头删除完整历史 message，直到最终文本满足预算，不再复用多轮正文截断。因此在接近上下文上限时，两种模式保留的历史量可以不同。
+- 多轮模式截断时计入历史、probing question 及每条消息的模板开销。默认的 17 个 token 基于 Kimi-K3 的 user 和 assistant 消息。其他模板可通过 `--chat-message-overhead` 调整估算值。固定预留的 5,000 个 token 用于覆盖剩余开销。
+- 纯文本模式计算渲染后的完整 user content，包括角色标签、空行和 probing question。两种模式都会在超预算时从开头删除整条历史消息。
 - 默认使用随仓库提供的 Kimi-K2.6 tokenizer（`tokenizer/`，从官方模型发布版本中提取）；也可以通过 `--tokenizer` 指向其他 HF id 或本地路径，以匹配不同模型系列。
 - 脚本重启时会跳过输出文件中已经存在的问题。多轮与纯文本模式必须使用不同的输出文件，因为断点续跑的问题标识不包含 Prompt 模式。
 - CI 的 `beam_generate` job 和 `run_eval.sh beam_generate` 默认带 `--plain-text` 运行；设置 `BEAM_PLAIN_TEXT=false`（CI/CD 变量或 shell 环境变量）可切回多轮模式。

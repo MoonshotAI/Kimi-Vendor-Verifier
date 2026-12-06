@@ -499,6 +499,9 @@ def main() -> None:
                              "instead of scoring it 0 with a warning")
     args = parser.parse_args()
 
+    if args.concurrency < 1:
+        parser.error("--concurrency must be at least 1")
+
     if not args.judge_api_key:
         sys.exit("missing judge API key: pass --judge-api-key or export JUDGE_API_KEY")
 

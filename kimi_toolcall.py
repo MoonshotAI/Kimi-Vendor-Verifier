@@ -181,6 +181,75 @@ def _parse_arguments(args: str):
         return None
 
 
+def _raw_arguments_by_call(output, tool_calls: list) -> list[str | None]:
+    """Map each parsed tool call to the raw arguments string the API returned.
+
+    The model layer records ``raw_tool_calls`` in output metadata. Calls are
+    matched by id when ids are unique, otherwise by position. ``None`` means
+    no raw string is available for that call.
+    """
+    metadata = getattr(output, "metadata", None) or {}
+    raw_calls = metadata.get("raw_tool_calls") or []
+    raw_calls = [
+        raw for raw in raw_calls
+        if isinstance(raw, dict) and isinstance(raw.get("arguments"), str)
+    ]
+    if not raw_calls:
+        return [None] * len(tool_calls)
+
+    raw_ids = [raw.get("id") for raw in raw_calls]
+    ids_unique = all(raw_ids) and len(set(raw_ids)) == len(raw_ids)
+    by_id = {raw["id"]: raw["arguments"] for raw in raw_calls} if ids_unique else {}
+
+    result: list[str | None] = []
+    for position, tool_call in enumerate(tool_calls):
+        call_id = (
+            tool_call.get("id") if isinstance(tool_call, dict)
+            else getattr(tool_call, "id", None)
+        )
+        if ids_unique and call_id in by_id:
+            result.append(by_id[call_id])
+        elif len(raw_calls) == len(tool_calls):
+            result.append(raw_calls[position]["arguments"])
+        else:
+            result.append(None)
+    return result
+
+
+def _with_raw_arguments(output, tool_calls: list) -> list:
+    """Return tool calls whose arguments are the raw API strings when known.
+
+    ToolCall objects carry arguments already parsed by inspect-ai, which hides
+    invalid JSON (parsed to ``{}``), concatenated dicts, leaked control tokens
+    and non-object arguments (YAML-loaded into the first parameter). Format
+    checks must run on the raw string. When no raw string is available but
+    inspect-ai recorded a parse error, the call is reported with the parse
+    error so it is still classified as invalid JSON.
+    """
+    raw_arguments = _raw_arguments_by_call(output, tool_calls)
+    result: list = []
+    for tool_call, raw in zip(tool_calls, raw_arguments):
+        if isinstance(tool_call, dict):
+            result.append(tool_call)
+            continue
+        call_id, name, _ = _tool_call_fields(tool_call)
+        if raw is not None:
+            result.append(
+                {"id": call_id, "function": {"name": name, "arguments": raw}}
+            )
+        elif getattr(tool_call, "parse_error", None):
+            result.append(
+                {
+                    "id": call_id,
+                    "function": {"name": name, "arguments": ""},
+                    "parse_error": tool_call.parse_error,
+                }
+            )
+        else:
+            result.append(tool_call)
+    return result
+
+
 def _tool_call_fields(tool_call) -> tuple[str, str, str]:
     """Return id, function name, and raw arguments for dict or ToolCall objects."""
     if isinstance(tool_call, dict):
@@ -243,6 +312,7 @@ def _check_tool_call_errors(tool_calls: list, tools: list[dict] | None = None) -
         5.hallucinate tool
         6.semantically empty (placeholder values in loosely constrained string fields)
         7.xtml special token leak (<|open|>/<|sep|>/<|close|>/<|end_of_msg|> in arguments)
+        8.non-object arguments (valid JSON that is not an object, e.g. a string or list)
     """
     errors: list[dict] = []
     schemas = _tool_schema_by_name(tools or [])
@@ -264,12 +334,20 @@ def _check_tool_call_errors(tool_calls: list, tools: list[dict] | None = None) -
             details["control_token_leak"] = (
                 f"arguments contain special token {leaked_token}"
             )
+        parse_error = tc.get("parse_error") if isinstance(tc, dict) else None
         if _is_multi_dict_concat(args):
             checks["multi_dict_concat"] = True
-        elif _is_invalid_json(args):
+        elif parse_error or _is_invalid_json(args):
             checks["invalid_json"] = True
-        empty_args = not args or args == "{}"
-        if _is_empty_or_meaningless(args):
+            if parse_error:
+                details["invalid_json"] = str(parse_error)[:200]
+        elif not isinstance(_parse_arguments(args), dict):
+            checks["non_object_arguments"] = True
+            details["non_object_arguments"] = (
+                "arguments must be a JSON object, got "
+                f"{type(_parse_arguments(args)).__name__}"
+            )
+        if not parse_error and _is_empty_or_meaningless(args):
             checks["empty_or_meaningless"] = True
 
         semantically_empty, sem_error = _is_semantically_empty(args, schema)
@@ -342,7 +420,7 @@ def kimi_toolcall_scorer() -> Scorer:
                 explanation=f"Model returned non-standard finish_reason: {original_finish_reason}",
             )
 
-        tool_calls = _model_output_tool_calls(output)
+        tool_calls = _with_raw_arguments(output, _model_output_tool_calls(output))
 
         is_repeat_run = bool(state.metadata.get("repeat_run_truncated"))
         target_args_valid = bool(

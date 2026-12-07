@@ -213,6 +213,48 @@ def _log_event(
         print(f"[DEBUG] transcript unavailable: {type(e).__name__}", file=sys.stderr)
 
 
+def _raw_tool_calls_from_response(response: Any) -> list[dict[str, Any]] | None:
+    """Return the tool calls of the first choice exactly as the API sent them.
+
+    inspect-ai parses ``function.arguments`` into a dict before the scorer
+    sees it: arguments that are not valid JSON become ``{}`` and arguments
+    that do not start with ``{`` are YAML-loaded into the first declared
+    parameter. The raw strings are kept here so format checks can run on
+    what the vendor actually returned.
+    """
+    if not isinstance(response, dict):
+        return None
+    choices = response.get("choices") or []
+    if not choices or not isinstance(choices[0], dict):
+        return None
+    message = choices[0].get("message") or {}
+    raw_calls: list[dict[str, Any]] = []
+    for tool_call in message.get("tool_calls") or []:
+        if not isinstance(tool_call, dict):
+            continue
+        function = tool_call.get("function") or {}
+        raw_calls.append(
+            {
+                "id": tool_call.get("id"),
+                "name": function.get("name"),
+                "arguments": function.get("arguments"),
+            }
+        )
+    return raw_calls or None
+
+
+def _attach_raw_tool_calls(output: Any, model_call: ModelCall | None) -> None:
+    """Store raw tool-call arguments in ``output.metadata["raw_tool_calls"]``."""
+    if output is None or isinstance(output, Exception) or model_call is None:
+        return
+    raw_calls = _raw_tool_calls_from_response(model_call.response)
+    if raw_calls is None:
+        return
+    if output.metadata is None:
+        output.metadata = {}
+    output.metadata["raw_tool_calls"] = raw_calls
+
+
 class KimiAPI(OpenAICompatibleAPI):
     """Kimi API provider with streaming and custom retry logic."""
 
@@ -314,6 +356,7 @@ class KimiAPI(OpenAICompatibleAPI):
         if isinstance(result, tuple):
             output, model_call = result
             output = attach_metadata(output)
+            _attach_raw_tool_calls(output, model_call)
             await self._attach_request_context(output, model_call)
             return output, model_call
         return attach_metadata(result)

@@ -213,6 +213,27 @@ def _log_event(
         print(f"[DEBUG] transcript unavailable: {type(e).__name__}", file=sys.stderr)
 
 
+def _stream_tool_call_index(tc: Any, tool_calls_map: dict[int, dict[str, Any]]) -> int:
+    """Return the accumulation slot for a streamed tool-call delta.
+
+    OpenAI-style streams key tool-call deltas by ``index``. Some
+    OpenAI-compatible servers omit it; such deltas must not be dropped. A
+    delta without an index continues the call with the same id, or opens a
+    new call when it carries an id not seen yet, or otherwise continues the
+    most recently opened call.
+    """
+    if tc.index is not None:
+        return tc.index
+    if tc.id:
+        for idx, entry in tool_calls_map.items():
+            if entry["id"] == tc.id:
+                return idx
+        return max(tool_calls_map, default=-1) + 1
+    if tool_calls_map:
+        return max(tool_calls_map)
+    return 0
+
+
 class KimiAPI(OpenAICompatibleAPI):
     """Kimi API provider with streaming and custom retry logic."""
 
@@ -491,9 +512,7 @@ class KimiAPI(OpenAICompatibleAPI):
 
                 if delta.tool_calls:
                     for tc in delta.tool_calls:
-                        if tc.index is None:
-                            continue
-                        idx = tc.index
+                        idx = _stream_tool_call_index(tc, tool_calls_map)
                         if idx not in tool_calls_map:
                             tool_calls_map[idx] = {
                                 "id": tc.id or str(uuid.uuid4()),
@@ -530,7 +549,9 @@ class KimiAPI(OpenAICompatibleAPI):
                     type="function",
                     function=Function(name=tc["name"], arguments=tc["arguments"]),
                 )
-                for tc in sorted(tool_calls_map.values(), key=lambda x: x["id"])
+                # Keep the order the API produced the calls in (delta index),
+                # matching the non-streaming response.
+                for _, tc in sorted(tool_calls_map.items())
             ]
 
         # Build message

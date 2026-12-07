@@ -119,6 +119,22 @@ def _is_empty_or_meaningless(args: str) -> bool:
     return False
 
 
+def _schema_accepts_empty_object(args: str, schema: dict | None) -> bool:
+    """Return True when ``args`` is an empty object and the tool schema allows it.
+
+    Tools that take no arguments (``"properties": {}``) or only optional ones
+    are correctly called with ``{}``; an empty object is only a defect when the
+    declared schema needs arguments. Without a schema nothing is known, so the
+    call is not exempted.
+    """
+    if schema is None or _parse_arguments(args) != {}:
+        return False
+    try:
+        return Draft202012Validator(schema).is_valid({})
+    except SchemaError:
+        return False
+
+
 def _is_string_schema(prop: dict) -> bool:
     """Check whether a JSON schema property can be a string value."""
     if not isinstance(prop, dict):
@@ -239,7 +255,7 @@ def _check_tool_call_errors(tool_calls: list, tools: list[dict] | None = None) -
         1.control token leak
         2.arguments with multiple dict concat
         3.invalid_json
-        4.arguments empty
+        4.arguments empty (unless the tool schema accepts an empty object)
         5.hallucinate tool
         6.semantically empty (placeholder values in loosely constrained string fields)
         7.xtml special token leak (<|open|>/<|sep|>/<|close|>/<|end_of_msg|> in arguments)
@@ -268,8 +284,9 @@ def _check_tool_call_errors(tool_calls: list, tools: list[dict] | None = None) -
             checks["multi_dict_concat"] = True
         elif _is_invalid_json(args):
             checks["invalid_json"] = True
-        empty_args = not args or args == "{}"
-        if _is_empty_or_meaningless(args):
+        if _is_empty_or_meaningless(args) and not _schema_accepts_empty_object(
+            args, schema
+        ):
             checks["empty_or_meaningless"] = True
 
         semantically_empty, sem_error = _is_semantically_empty(args, schema)

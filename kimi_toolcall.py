@@ -364,12 +364,10 @@ def kimi_toolcall_scorer() -> Scorer:
             if target_msg and target_msg.get("tool_calls"):
                 # If every target tool_call is an unknown/undeclared tool, the
                 # model is allowed to stop instead of hallucinating it.
-                target_tools = state.metadata.get("tools", [])
-                target_errors = _check_tool_call_errors(
-                    target_msg["tool_calls"], target_tools
-                )
-                if target_errors and all(
-                    "unknown_tool" in e["checks"] for e in target_errors
+                declared = _tool_schema_by_name(state.metadata.get("tools", []))
+                if all(
+                    _tool_call_fields(tc)[1] not in declared
+                    for tc in target_msg["tool_calls"]
                 ):
                     return Score(
                         value=CORRECT,

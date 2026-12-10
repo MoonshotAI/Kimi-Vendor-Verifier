@@ -364,18 +364,65 @@ def load_answers(path: str) -> list:
     return list(rows.values())
 
 
-def load_scores(path: str) -> dict:
+def load_scores(path: str, judge_model: str | None = None) -> dict:
     """Load score records by question key; the last record of a key wins."""
     scores = {}
     if os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
+        has_content = os.path.getsize(path) > 0
+        with open(path, "rb") as f:
             for line in f:
                 try:
                     r = json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    raise SystemExit(
+                        "Cannot resume: the existing output contains an "
+                        "unreadable score record. The existing output was not "
+                        "modified. Choose a new --output path to start a "
+                        "separate evaluation."
+                    )
+                if judge_model is not None:
+                    validate_score_compatibility(r, judge_model)
                 scores[row_key(r)] = r
+            if has_content:
+                f.seek(-1, os.SEEK_END)
+                if f.read(1) != b"\n":
+                    raise SystemExit(
+                        "Cannot resume: the existing output does not end with a "
+                        "newline. The existing output was not modified. Choose "
+                        "a new --output path to start a separate evaluation."
+                    )
     return scores
+
+
+def validate_score_compatibility(record: dict | None, judge_model: str) -> None:
+    """Reject scores from unknown or different judge models before resuming."""
+    if not isinstance(judge_model, str) or not judge_model.strip():
+        raise SystemExit(
+            "Cannot resume: the current judge model must be a non-empty string. "
+            "Choose a new --output path to start a separate evaluation."
+        )
+    if record is None:
+        return
+    if not isinstance(record, dict):
+        raise SystemExit(
+            "Cannot resume: the existing checkpoint contains an invalid "
+            "score record. The existing output was not modified. Choose a "
+            "new --output path to start a separate evaluation."
+        )
+    saved_model = record.get("judge_model")
+    if not isinstance(saved_model, str) or not saved_model.strip():
+        raise SystemExit(
+            "Cannot resume: the existing checkpoint does not contain valid "
+            "judge model metadata. The existing output was not modified. "
+            "Choose a new --output path to start a separate evaluation."
+        )
+    if saved_model != judge_model:
+        raise SystemExit(
+            f"Cannot resume: this checkpoint was created with judge model "
+            f"`{saved_model}`, but the current run uses judge model "
+            f"`{judge_model}`. The existing output was not modified. To "
+            f"score with `{judge_model}`, choose a new `--output` path."
+        )
 
 
 def needs_judging(row: dict, record: dict | None) -> bool:
@@ -431,7 +478,8 @@ async def run(args) -> None:
             sys.exit(message)
         print(f"WARNING: {message} They score 0 here.", flush=True)
 
-    scores = load_scores(args.output)
+    validate_score_compatibility(None, args.judge_model)
+    scores = load_scores(args.output, args.judge_model)
     todo = [r for r in rows if needs_judging(r, scores.get(row_key(r)))]
     if scores:
         print(f"reused {len(rows) - len(todo)} existing scores from {args.output}",
@@ -461,6 +509,7 @@ async def run(args) -> None:
                 "score": score,
                 "completion_id": row.get("completion_id"),
                 "judge_errors": judge_errors,
+                "judge_model": args.judge_model,
             }
             scores[row_key(row)] = record
             out.write(json.dumps(record, ensure_ascii=False) + "\n")

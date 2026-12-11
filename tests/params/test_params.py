@@ -6,14 +6,13 @@ modes.Only test with think-mode kimi, not opensource
 """
 
 from __future__ import annotations
-import os
 from dataclasses import dataclass
 from typing import Any
 
 import openai
 import pytest
 
-from tests.helper import get_thinking_extra_body
+from tests.helper import get_thinking_extra_body, thinking_effort_enabled
 
 @dataclass
 class ParamSpec:
@@ -21,12 +20,37 @@ class ParamSpec:
     think_default: Any
     non_think_default: Any
     wrong_value: Any
+    # Value that must be rejected in thinking mode, when it differs from
+    # `wrong_value` (which then applies to non-thinking mode only).
+    think_wrong_value: Any = None
 
+    def wrong(self, thinking: bool) -> Any:
+        if thinking and self.think_wrong_value is not None:
+            return self.think_wrong_value
+        return self.wrong_value
+
+
+# K3 series (kimi-k3, kimi-k3.1-pro) fix temperature per mode: thinking accepts
+# only 1.0 and non-thinking (thinking disabled / reasoning_effort "none")
+# accepts only 0.6; any other value is a 400 ("only 1 is allowed" /
+# "only 0.6 is allowed"). The legacy profile keeps the K2 expectations.
+if thinking_effort_enabled():
+    TEMPERATURE_PARAMS = [
+        ParamSpec("temperature", 1.0, 0.6, 1.0, think_wrong_value=0.6),
+        ParamSpec("temperature", 1.0, 0.6, 0.0),
+        ParamSpec("temperature", 1.0, 0.6, 1.1),
+        ParamSpec("temperature", 1.0, 0.6, 2.0),
+        ParamSpec("temperature", 1.0, 0.6, -0.1),
+    ]
+else:
+    TEMPERATURE_PARAMS = [
+        ParamSpec("temperature", 0.6, 0.6, 1.1),
+        ParamSpec("temperature", 0.0, 0.6, 2.0),
+        ParamSpec("temperature", 1.0, 0.6, -0.1),
+    ]
 
 IMMUTABLE_PARAMS: list[ParamSpec] = [
-    ParamSpec("temperature", 0.6, 0.6, 1.1),
-    ParamSpec("temperature", 0.0, 0.6, 2.0),
-    ParamSpec("temperature", 1.0, 0.6, -0.1),
+    *TEMPERATURE_PARAMS,
     ParamSpec("top_p", 0.95, 0.95, 0.8),
     ParamSpec("presence_penalty", 0, 0, 0.5),
     ParamSpec("frequency_penalty", 0, 0, 0.5),
@@ -36,6 +60,7 @@ IMMUTABLE_PARAMS: list[ParamSpec] = [
 
 PARAM_IDS = [
     f"{param.name}={param.wrong_value}"
+    + (f"/{param.think_wrong_value}" if param.think_wrong_value is not None else "")
     for param in IMMUTABLE_PARAMS
 ]
 
@@ -101,14 +126,15 @@ def test_wrong_param_rejected(
     param: ParamSpec,
 ) -> None:
     default_value = param.think_default if thinking else param.non_think_default
-    if param.wrong_value == default_value:
+    wrong_value = param.wrong(thinking)
+    if wrong_value == default_value:
         pytest.skip("wrong_value equals default_value")
 
     success, msg = _make_request(
-        client, model, thinking, think_mode, {param.name: param.wrong_value}
+        client, model, thinking, think_mode, {param.name: wrong_value}
     )
     assert not success, (
-        f"{param.name}={param.wrong_value} should be rejected, but request succeeded: {msg}"
+        f"{param.name}={wrong_value} should be rejected, but request succeeded: {msg}"
     )
 
 

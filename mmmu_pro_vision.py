@@ -126,7 +126,11 @@ def parse_multi_choice_response(
     last_answer_pos = response.rfind("Answer:")
     if last_answer_pos != -1:
         answer_str = response[last_answer_pos + len("Answer:") :].strip()
-        matching_options = [option for option in all_choices if option in answer_str]
+        # Only count option letters that stand alone ("B", "**B**", "(B)",
+        # "$B$", "B."), not capitals inside words: in "Answer: B. Increase in
+        # GDP" the I, G and D are part of the option text, not other choices.
+        standalone = set(re.findall(r"(?<![A-Za-z])[A-Z](?![A-Za-z])", answer_str))
+        matching_options = [option for option in all_choices if option in standalone]
         if len(matching_options) == 1:
             return matching_options[0]
     for char in [",", ".", "!", "?", ";", ":", "'"]:

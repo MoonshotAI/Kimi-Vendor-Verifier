@@ -26,6 +26,8 @@ from inspect_ai.log import transcript
 from inspect_ai.model import ChatMessage, GenerateConfig, modelapi
 from inspect_ai.model._model_call import ModelCall
 from inspect_ai.model._openai import messages_to_openai as _messages_to_openai
+from inspect_ai.model._openai import openai_chat_tool_param
+from inspect_ai.tool import ToolInfo
 from inspect_ai.model._providers.openai_compatible import OpenAICompatibleAPI
 
 # Unlimited read timeout for thinking mode (model may think for a long time)
@@ -38,6 +40,10 @@ RETRYABLE_READ_ERRORS = (
     httpx.RemoteProtocolError,
 )
 OPENAI_FINISH_REASONS = {"stop", "length", "tool_calls", "content_filter", "function_call"}
+
+# ToolInfo.options key under which utils.convert_tools keeps the original
+# OpenAI function definition (see tools_to_openai below).
+RAW_TOOL_FUNCTION_OPTION = "kvv_openai_function"
 
 # Per-coroutine storage for the original (pre-normalization) finish_reason.
 # This avoids race conditions when the same KimiAPI instance is shared across
@@ -273,6 +279,24 @@ class KimiAPI(OpenAICompatibleAPI):
             await openai_chat_message(msg, reasoning_handler=reasoning_handler)
             for msg in input
         ]
+
+    @override
+    def tools_to_openai(self, tools: list[ToolInfo]) -> list[Any]:
+        """Send dataset tools with their original function definition.
+
+        Converting a tool to inspect-ai's ToolParams drops every JSON Schema
+        keyword it does not model (minimum, const, pattern, $ref, ...) and the
+        function-level ``strict`` flag, so the default conversion would send
+        the vendor a weaker schema than the one the scorer validates against.
+        """
+        converted: list[Any] = []
+        for tool in tools:
+            raw = (tool.options or {}).get(RAW_TOOL_FUNCTION_OPTION)
+            if isinstance(raw, dict) and raw.get("name") == tool.name:
+                converted.append({"type": "function", "function": dict(raw)})
+            else:
+                converted.append(openai_chat_tool_param(tool))
+        return converted
 
     @override
     def completion_params(self, config: GenerateConfig, tools: bool) -> dict[str, Any]:

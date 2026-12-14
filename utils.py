@@ -119,8 +119,22 @@ def convert_messages(openai_messages: list[dict]) -> list:
     return result
 
 
+# ToolInfo.options key holding the original OpenAI function definition. Must
+# match RAW_TOOL_FUNCTION_OPTION in kimi_model.py, which sends it on the wire.
+RAW_TOOL_FUNCTION_OPTION = "kvv_openai_function"
+
+
 def convert_tools(openai_tools: list[dict]) -> list[ToolInfo]:
-    """Convert OpenAI-format tool definitions to inspect-ai ToolInfo."""
+    """Convert OpenAI-format tool definitions to inspect-ai ToolInfo.
+
+    inspect-ai's ToolParams model only knows a subset of JSON Schema (type,
+    properties, items, enum, anyOf, ...) and silently drops everything else
+    (minimum, maximum, const, minLength, pattern, patternProperties,
+    minItems, $ref/$defs, oneOf, ...), as well as function-level fields such
+    as ``strict``. The original function definition is therefore kept in
+    ``ToolInfo.options`` so KimiAPI can send the tool exactly as recorded in
+    the dataset, which is also the schema the scorer validates against.
+    """
     tools: list[ToolInfo] = []
     for t in openai_tools:
         func = t.get("function", {})
@@ -132,6 +146,7 @@ def convert_tools(openai_tools: list[dict]) -> list[ToolInfo]:
                 name=name,
                 description=description,
                 parameters=parameters,
+                options={RAW_TOOL_FUNCTION_OPTION: dict(func)},
             )
         )
     return tools

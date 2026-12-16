@@ -57,7 +57,7 @@ def _make_request(
 
     try:
         response = client.chat.completions.create(**kwargs)
-        content = response.choices[0].message.content[:50] if response.choices else "no content"
+        content = (response.choices[0].message.content or "")[:50] if response.choices else "no content"
         return True, f"OK: {content}"
     except openai.BadRequestError as exc:
         return False, f"Rejected(400): {exc.message}"

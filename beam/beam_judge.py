@@ -448,7 +448,7 @@ async def run(args) -> None:
         )
         sem = asyncio.Semaphore(args.concurrency)
         out = open(args.output, "a", encoding="utf-8")
-        t0 = time.time()
+        t0 = time.perf_counter()
         counter = {"n": 0}
 
         async def worker(row):
@@ -468,8 +468,9 @@ async def run(args) -> None:
             counter["n"] += 1
             n = counter["n"]
             if n % 20 == 0 or n == len(todo):
-                rate = n / (time.time() - t0) * 60
-                print(f"judged {n}/{len(todo)} ({rate:.1f} q/min)", flush=True)
+                elapsed = time.perf_counter() - t0
+                rate = f" ({n * 60 / elapsed:.1f} q/min)" if elapsed > 0 else ""
+                print(f"judged {n}/{len(todo)}{rate}", flush=True)
 
         await asyncio.gather(*(worker(r) for r in todo))
         out.close()

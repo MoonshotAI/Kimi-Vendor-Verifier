@@ -27,9 +27,9 @@ def pil_to_data_url(image) -> str:
     from PIL import Image
     
     if isinstance(image, dict):
-        if "bytes" in image:
+        if image.get("bytes") is not None:
             image = Image.open(io.BytesIO(image["bytes"]))
-        elif "path" in image:
+        elif image.get("path") is not None:
             image = Image.open(image["path"])
         else:
             raise ValueError(f"Unknown image dict format: {image.keys()}")

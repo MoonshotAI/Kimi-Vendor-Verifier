@@ -49,3 +49,23 @@ def test_ambiguous_answer_line_still_falls_back():
     # Two standalone letters: keep the existing whole-response heuristics.
     response = "The answer is (D).\nAnswer: I think D"
     assert parse_multi_choice_response(response, CHOICES, INDEX2ANS) == "D"
+
+
+@pytest.mark.parametrize(
+    "answer_line, expected",
+    [
+        # Capitals next to digits or punctuation in the option text are not
+        # other choices; only the token right after "Answer:" counts.
+        ("Answer: B. 3D rendering", "B"),
+        ("Answer: B) F-test", "B"),
+        ("Answer: B. C++", "B"),
+        ("Answer: B. A-frame", "B"),
+        ("Answer: **B** - 3D rendering", "B"),
+        ("Answer: $\\boxed{B}$ (F-test)", "B"),
+        ("Answer: Option B: C++\nIt compiles.", "B"),
+    ],
+)
+def test_option_text_after_answer_letter_is_not_scanned(answer_line, expected):
+    random.seed(0)
+    response = REASONING + "\n" + answer_line
+    assert parse_multi_choice_response(response, CHOICES, INDEX2ANS) == expected

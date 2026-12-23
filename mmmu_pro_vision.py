@@ -116,6 +116,16 @@ def load_mmmu_pro_dataset(
     return MemoryDataset(samples=samples, name="MMMU_Pro_10c")
 
 
+# An option letter at the start of the Answer line, after optional markup
+# (**, (, [, $, \boxed{, "Option"), followed by the end of the line,
+# closing markup/punctuation, or a separator such as " - " or " (".
+_ANSWER_LEADING_LETTER = re.compile(
+    r"(?:\\boxed\{|\\text(?:bf)?\{|\\mathrm\{|(?i:option|choice)\b|[\s*_$(\[{\\])*"
+    r"([A-Z])"
+    r"(?=\s*$|[.,;:)\]}*_$\\]|\s+[-\u2013\u2014(:])"
+)
+
+
 def parse_multi_choice_response(
     response: str, all_choices: list[str], index2ans: dict[str, str]
     ) -> str:
@@ -126,9 +136,16 @@ def parse_multi_choice_response(
     last_answer_pos = response.rfind("Answer:")
     if last_answer_pos != -1:
         answer_str = response[last_answer_pos + len("Answer:") :].strip()
-        # Only count option letters that stand alone ("B", "**B**", "(B)",
-        # "$B$", "B."), not capitals inside words: in "Answer: B. Increase in
-        # GDP" the I, G and D are part of the option text, not other choices.
+        # Read the letter at the start of the Answer line ("B", "**B**",
+        # "(B)", "$\boxed{B}$", "Option B"), so the option text after it is
+        # never scanned: in "Answer: B. 3D rendering" the D is not a choice.
+        first_line = answer_str.split("\n", 1)[0]
+        leading = _ANSWER_LEADING_LETTER.match(first_line)
+        if leading and leading.group(1) in all_choices:
+            return leading.group(1)
+        # Otherwise only count option letters that stand alone, not capitals
+        # inside words: in "Answer: B Increase in GDP" the I, G and D are part
+        # of the option text, not other choices.
         standalone = set(re.findall(r"(?<![A-Za-z])[A-Z](?![A-Za-z])", answer_str))
         matching_options = [option for option in all_choices if option in standalone]
         if len(matching_options) == 1:

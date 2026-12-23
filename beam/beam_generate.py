@@ -266,7 +266,7 @@ async def run(args) -> None:
     )
     sem = asyncio.Semaphore(args.concurrency)
     out = open(args.output, "a", encoding="utf-8")
-    t0 = time.time()
+    t0 = time.perf_counter()
     counter = {"n": 0, "errors": 0, "empty": 0}
 
     async def worker(doc):
@@ -281,12 +281,13 @@ async def run(args) -> None:
             counter["empty"] += 1
         n = counter["n"]
         if n % 5 == 0 or n == len(todo):
-            rate = n / (time.time() - t0) * 60
-            print(f"progress {n}/{len(todo)} ({rate:.1f} q/min)", flush=True)
+            elapsed = time.perf_counter() - t0
+            rate = f" ({n * 60 / elapsed:.1f} q/min)" if elapsed > 0 else ""
+            print(f"progress {n}/{len(todo)}{rate}", flush=True)
 
     await asyncio.gather(*(worker(d) for d in todo))
     out.close()
-    print(f"done in {(time.time() - t0) / 60:.1f} min -> {args.output}", flush=True)
+    print(f"done in {(time.perf_counter() - t0) / 60:.1f} min -> {args.output}", flush=True)
     print(f"failed requests: {counter['errors']}, empty responses: {counter['empty']} "
           f"(of {len(todo)})", flush=True)
     if counter["errors"]:

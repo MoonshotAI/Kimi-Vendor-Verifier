@@ -106,6 +106,21 @@ def test_judge_scores_failed_requests_zero_and_warns(tmp_path, monkeypatch, caps
     assert "1 failed requests (scored 0), 0 empty responses" in summary
 
 
+@pytest.mark.parametrize("elapsed, expected", [(0, "judged 1/1"), (2, "judged 1/1 (30.0 q/min)")])
+def test_judge_progress_with_a_fast_reply(tmp_path, monkeypatch, capsys, elapsed, expected):
+    answers = _write(tmp_path / "answers.jsonl", [_answer(0)])
+    args = _judge_args(answers, str(tmp_path / "scores.jsonl"))
+    ticks = iter([10, 10 + elapsed])
+    clock = SimpleNamespace(time=lambda: 10, perf_counter=lambda: next(ticks))
+    monkeypatch.setattr(beam_judge, "time", clock)
+
+    _run_judge(monkeypatch, args, ['{"score": 1.0}', '{"score": 1.0}'])
+
+    output = capsys.readouterr().out
+    assert expected in output.splitlines()
+    assert "overall: 1.0000" in output
+
+
 def test_judge_fail_on_errors_stops_before_judging(tmp_path, monkeypatch):
     answers = _write(tmp_path / "answers.jsonl", [
         _answer(0),

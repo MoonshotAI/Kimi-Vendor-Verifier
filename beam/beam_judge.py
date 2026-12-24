@@ -378,21 +378,29 @@ def load_scores(path: str) -> dict:
     return scores
 
 
-def needs_judging(row: dict, record: dict | None) -> bool:
-    if record is None or record.get("judge_errors"):
-        return True
+def _matches_answer(row: dict, record: dict) -> bool:
     # Records written before completion_id was stored are trusted as is.
-    return "completion_id" in record and record["completion_id"] != row.get("completion_id")
+    return "completion_id" not in record or record["completion_id"] == row.get("completion_id")
+
+
+def needs_judging(row: dict, record: dict | None) -> bool:
+    return record is None or bool(record.get("judge_errors")) or not _matches_answer(row, record)
 
 
 def print_summary(rows: list, scores: dict) -> None:
     per_type = {qt: [] for qt in QUESTION_TYPES}
     all_scores = []
     judge_errors = 0
+    failed = empty = 0
     for row in rows:
         record = scores.get(row_key(row))
-        if record is None:
+        # With --limit a regenerated answer can still have its previous score.
+        if record is None or not _matches_answer(row, record):
             continue
+        if row.get("error"):
+            failed += 1
+        elif not (row.get("response") or "").strip():
+            empty += 1
         s = record["score"]
         all_scores.append(s)
         judge_errors += 1 if record.get("judge_errors") else 0
@@ -407,9 +415,6 @@ def print_summary(rows: list, scores: dict) -> None:
         if vals:
             print(f"  {qt}: {sum(vals) / len(vals):.4f} (n={len(vals)})")
 
-    failed = sum(1 for r in rows if r.get("error"))
-    empty = sum(1 for r in rows
-                if not r.get("error") and not (r.get("response") or "").strip())
     print(f"without a model answer: {failed} failed requests (scored 0), "
           f"{empty} empty responses (scored 0, except abstention)")
     if failed:

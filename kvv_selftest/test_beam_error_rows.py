@@ -119,6 +119,25 @@ def test_judge_fail_on_errors_stops_before_judging(tmp_path, monkeypatch):
     assert not output.exists()
 
 
+def test_summary_skips_old_scores_awaiting_a_limited_retry(capsys):
+    rows = [
+        _answer(0), _answer(1, completion_id="new"), _answer(2),
+        _answer(3, error="failed", response=""), _answer(4, response=""),
+    ]
+    scores = {
+        beam_judge.row_key(rows[0]): {"completion_id": "cmpl-0", "score": 0.0, "judge_errors": 1},
+        beam_judge.row_key(rows[1]): {"completion_id": "old", "score": 1.0},
+        beam_judge.row_key(rows[2]): {"score": 1.0},  # legacy record without completion_id
+    }
+    beam_judge.print_summary(rows, scores)
+    summary = capsys.readouterr().out
+    assert "BEAM summary (n=2)" in summary
+    assert "overall: 0.5000" in summary
+    assert "information_extraction: 0.5000 (n=2)" in summary
+    assert "0 failed requests (scored 0), 0 empty responses" in summary
+    assert "the judge failed: 1 questions" in summary
+
+
 def test_judge_rejudges_failed_judge_calls_and_regenerated_answers(
     tmp_path, monkeypatch, capsys
 ):

@@ -3,6 +3,7 @@ import base64
 import random
 import re
 import string
+import unicodedata
 from io import BytesIO
 from typing import Optional
 
@@ -119,10 +120,12 @@ def load_mmmu_pro_dataset(
 # An option letter at the start of the Answer line, after optional markup
 # (**, (, [, $, \boxed{, "Option"), followed by the end of the line,
 # closing markup/punctuation, or a separator such as " - " or " (".
+# The line is NFKC-normalized first, so fullwidth forms ("Ｂ．", "（B）",
+# "B：") match like ASCII; "、" and "。" have no ASCII form and are listed.
 _ANSWER_LEADING_LETTER = re.compile(
     r"(?:\\boxed\{|\\text(?:bf)?\{|\\mathrm\{|(?i:option|choice)\b|[\s*_$(\[{\\])*"
     r"([A-Z])"
-    r"(?=\s*$|[.,;:)\]}*_$\\]|\s+[-\u2013\u2014(:])"
+    r"(?=\s*$|[.,;:)\]}*_$\\\u3001\u3002]|\s+[-\u2013\u2014(:])"
 )
 
 
@@ -139,7 +142,7 @@ def parse_multi_choice_response(
         # Read the letter at the start of the Answer line ("B", "**B**",
         # "(B)", "$\boxed{B}$", "Option B"), so the option text after it is
         # never scanned: in "Answer: B. 3D rendering" the D is not a choice.
-        first_line = answer_str.split("\n", 1)[0]
+        first_line = unicodedata.normalize("NFKC", answer_str.split("\n", 1)[0])
         leading = _ANSWER_LEADING_LETTER.match(first_line)
         if leading and leading.group(1) in all_choices:
             return leading.group(1)

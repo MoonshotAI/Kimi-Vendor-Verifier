@@ -69,3 +69,22 @@ def test_option_text_after_answer_letter_is_not_scanned(answer_line, expected):
     random.seed(0)
     response = REASONING + "\n" + answer_line
     assert parse_multi_choice_response(response, CHOICES, INDEX2ANS) == expected
+
+
+@pytest.mark.parametrize(
+    "answer_line, expected",
+    [
+        # Fullwidth punctuation, parentheses and letters behave like ASCII.
+        ("Answer: B． 3D rendering", "B"),  # B．
+        ("Answer: （B） 3D rendering", "B"),  # （B）
+        ("Answer: B） 3D rendering", "B"),  # B）
+        ("Answer: B： 3D rendering", "B"),  # B：
+        ("Answer: B、 3D rendering", "B"),  # B、
+        ("Answer: Ｂ. 3D rendering", "B"),  # Ｂ.
+        ("Answer: Ｂ． 3D rendering", "B"),  # Ｂ．
+    ],
+)
+def test_fullwidth_answer_line_letter_is_used(answer_line, expected):
+    random.seed(0)
+    response = "Reject (A) and (C).\n" + answer_line
+    assert parse_multi_choice_response(response, CHOICES, INDEX2ANS) == expected

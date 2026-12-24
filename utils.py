@@ -126,7 +126,7 @@ def convert_tools(openai_tools: list[dict]) -> list[ToolInfo]:
         func = t.get("function", {})
         name = func.get("name", "")
         description = func.get("description", "")
-        parameters = func.get("parameters", {})
+        parameters = func.get("parameters") or {}
         tools.append(
             ToolInfo(
                 name=name,

@@ -223,7 +223,11 @@ def _tool_schema_by_name(tools: list[dict]) -> dict[str, dict]:
             continue
         func = tool.get("function", {})
         name = func.get("name")
+        # A tool declared without parameters takes no arguments; register it
+        # with an empty schema, as convert_tools does.
         parameters = func.get("parameters")
+        if parameters is None:
+            parameters = {}
         if isinstance(name, str) and isinstance(parameters, dict):
             schemas[name] = parameters
     return schemas

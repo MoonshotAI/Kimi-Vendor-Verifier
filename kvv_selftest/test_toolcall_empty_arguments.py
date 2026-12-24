@@ -133,3 +133,19 @@ def test_placeholder_values_still_fail_for_optional_arguments():
     assert score.value == INCORRECT
     checks = json.loads(score.answer)[0]["checks"]
     assert checks.get("empty_or_meaningless") is True
+
+
+@pytest.mark.parametrize(
+    "function",
+    [
+        {"name": "list_all"},
+        {"name": "list_all", "parameters": None},
+    ],
+    ids=["no_parameters_key", "parameters_none"],
+)
+def test_empty_object_for_tool_declared_without_parameters_passes(function):
+    # convert_tools treats a missing ``parameters`` as ``{}``; the scorer must
+    # register such a tool too, instead of reporting it as unknown.
+    tools = [{"type": "function", "function": function}]
+    score = _score("list_all", "{}", tools=tools)
+    assert score.value == CORRECT, (score.explanation, score.answer)

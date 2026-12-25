@@ -119,7 +119,7 @@ def run_eval(
     task_args = {}
     if bench_name == "kimi_toolcall" and dataset_path:
         task_args["dataset_path"] = dataset_path
-        if sample_id:
+        if sample_id is not None:
             task_args["sample_id"] = sample_id
 
     eval(

@@ -419,8 +419,11 @@ def load_dataset(
             if not line:
                 continue
             record = json.loads(line)
-            if sample_id is not None and record.get("id") != sample_id:
-                continue
+            if sample_id is not None:
+                # CLI selectors are strings, but Inspect also accepts integer IDs.
+                record_id = record.get("id")
+                if record_id is None or str(record_id) != str(sample_id):
+                    continue
             sample = record_to_sample(record)
             samples.append(sample)
             if sample_id is not None:

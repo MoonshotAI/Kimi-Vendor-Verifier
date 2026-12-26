@@ -42,21 +42,25 @@ def pil_to_data_url(image) -> str:
     return f"data:image/jpeg;base64,{base64_str}"
 
 
-def match_answer(prediction: str, answers: list[str], category: str) -> bool:
+def match_answer(prediction: str, answers: list[str] | str, category: str) -> bool:
     """
     Check if prediction contains any ground truth answer.
-    - Math expressions: whitespace-insensitive exact matching
+    - Math expressions: ignore spaces and newlines when matching
     - Other categories: case-insensitive substring matching
     """
+    if isinstance(answers, str):
+        answers = [answers]
     if category == "Handwritten Mathematical Expression Recognition":
         pred_norm = prediction.strip().replace("\n", "").replace(" ", "")
         for ans in answers:
-            if ans.strip().replace("\n", "").replace(" ", "") in pred_norm:
+            normalized = ans.strip().replace("\n", "").replace(" ", "")
+            if normalized and normalized in pred_norm:
                 return True
     else:
         pred_norm = prediction.lower().strip().replace("\n", " ")
         for ans in answers:
-            if ans.lower().strip().replace("\n", " ") in pred_norm:
+            normalized = ans.lower().strip().replace("\n", " ")
+            if normalized and normalized in pred_norm:
                 return True
     return False
 

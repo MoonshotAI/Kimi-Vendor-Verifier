@@ -14,6 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError
@@ -226,7 +227,9 @@ def wrap_schema_as_parameter_property(schema: Any) -> Any:
         while def_name in defs:
             def_name = f"_{def_name}"
         target_ref = f"#/$defs/{def_name}"
-        rewritten = rewrite_root_refs(schema, target_ref)
+        rewritten = rewrite_absolute_refs(
+            rewrite_root_refs(schema, target_ref), target_ref
+        )
         defs.update(rewritten.get("$defs", {}))
         defs[def_name] = {
             k: v for k, v in rewritten.items() if k not in ("$defs", "$id")
@@ -239,7 +242,9 @@ def wrap_schema_as_parameter_property(schema: Any) -> Any:
             "value": rewrite_absolute_refs(value_schema, "#/properties/value")
         }
         if "$defs" in schema:
-            wrapped["$defs"] = schema["$defs"]
+            wrapped["$defs"] = rewrite_absolute_refs(
+                schema["$defs"], "#/properties/value"
+            )
 
     if "$id" in schema:
         wrapped["$id"] = schema["$id"]
@@ -267,50 +272,182 @@ def _is_primitive_type(t: Any) -> bool:
     return False
 
 
-def _has_non_recursive_option(obj: Any) -> bool:
-    """Return True if *obj* allows a value that does not recurse."""
-    if isinstance(obj, dict):
-        if _is_primitive_type(obj.get("type")):
+def _resolve_local_pointer(root: Any, ref: str) -> Any | None:
+    """Resolve a document-local JSON Pointer (# or #/...) against *root*."""
+    if ref == "#":
+        return root
+    if not ref.startswith("#/"):
+        return None
+    cur = root
+    for raw_part in ref[2:].split("/"):
+        part = unquote(raw_part).replace("~1", "/").replace("~0", "~")
+        if isinstance(cur, dict) and part in cur:
+            cur = cur[part]
+        elif isinstance(cur, list):
+            try:
+                cur = cur[int(part)]
+            except (ValueError, IndexError):
+                return None
+        else:
+            return None
+    return cur
+
+
+def _reachable_refs(target: Any, targets: dict[str, dict[str, Any]]) -> set[str]:
+    """Return all local $ref targets transitively reachable from *target*."""
+    seen: set[str] = set()
+    stack = [r for r in _collect_refs(target) if isinstance(r, str)]
+    while stack:
+        ref = stack.pop()
+        if ref in seen or ref not in targets:
+            continue
+        seen.add(ref)
+        stack.extend(r for r in _collect_refs(targets[ref]) if isinstance(r, str))
+    return seen
+
+
+def _has_non_recursive_option(
+    obj: Any,
+    productive_refs: set[str] | None = None,
+    targets: dict[str, dict[str, Any]] | None = None,
+) -> bool:
+    """Return True if *obj* can match a finite JSON value using only *productive_refs*."""
+    if obj is False:
+        return False
+    if obj is True or not isinstance(obj, dict):
+        return True
+    if "$ref" in obj:
+        ref = obj["$ref"]
+        if isinstance(ref, str):
+            if targets is not None:
+                if ref in targets and (
+                    productive_refs is None or ref not in productive_refs
+                ):
+                    return False
+            elif productive_refs is None or ref not in productive_refs:
+                return False
+    if "anyOf" in obj and isinstance(obj["anyOf"], list):
+        if not any(
+            _has_non_recursive_option(s, productive_refs, targets)
+            for s in obj["anyOf"]
+        ):
+            return False
+    if "oneOf" in obj and isinstance(obj["oneOf"], list):
+        if not any(
+            _has_non_recursive_option(s, productive_refs, targets)
+            for s in obj["oneOf"]
+        ):
+            return False
+    if "allOf" in obj and isinstance(obj["allOf"], list):
+        if not all(
+            _has_non_recursive_option(s, productive_refs, targets)
+            for s in obj["allOf"]
+        ):
+            return False
+    if "const" in obj or "enum" in obj:
+        return True
+    schema_type = obj.get("type")
+    if _is_primitive_type(schema_type):
+        return True
+
+    is_array = schema_type == "array" or (
+        isinstance(schema_type, list) and "array" in schema_type
+    )
+    is_object = schema_type == "object" or (
+        isinstance(schema_type, list) and "object" in schema_type
+    )
+    has_array_kw = any(k in obj for k in ("items", "prefixItems", "contains", "minItems"))
+    has_object_kw = any(
+        k in obj for k in ("properties", "required", "additionalProperties", "minProperties")
+    )
+
+    if is_array or (schema_type is None and has_array_kw and not has_object_kw):
+        min_items = obj.get("minItems") or 0
+        prefix_items = obj.get("prefixItems") if isinstance(obj.get("prefixItems"), list) else []
+        items_schema = obj.get("items")
+        contains_schema = obj.get("contains")
+        if contains_schema is not None and not _has_non_recursive_option(
+            contains_schema, productive_refs, targets
+        ):
+            return False
+        if min_items == 0 and contains_schema is None:
             return True
-        if "anyOf" in obj:
-            return any(_has_non_recursive_option(s) for s in obj["anyOf"])
-        if "oneOf" in obj:
-            return any(_has_non_recursive_option(s) for s in obj["oneOf"])
-        if "enum" in obj:
-            return True
-        for v in obj.values():
-            if _has_non_recursive_option(v):
-                return True
-    elif isinstance(obj, list):
-        return any(_has_non_recursive_option(item) for item in obj)
-    return False
+        needed = max(min_items, 1 if contains_schema is not None else 0)
+        for i in range(needed):
+            elem_schema = prefix_items[i] if i < len(prefix_items) else items_schema
+            if elem_schema is not None and not _has_non_recursive_option(
+                elem_schema, productive_refs, targets
+            ):
+                return False
+        return True
+
+    if is_object or (schema_type is None and has_object_kw):
+        props = obj.get("properties") if isinstance(obj.get("properties"), dict) else {}
+        required = set(obj.get("required") or [])
+        for prop_name in required:
+            if prop_name in props:
+                if not _has_non_recursive_option(
+                    props[prop_name], productive_refs, targets
+                ):
+                    return False
+            elif "additionalProperties" in obj:
+                if not _has_non_recursive_option(
+                    obj["additionalProperties"], productive_refs, targets
+                ):
+                    return False
+        min_props = obj.get("minProperties") or 0
+        if min_props > len(required):
+            terminating_opt = sum(
+                1
+                for k, s in props.items()
+                if k not in required
+                and _has_non_recursive_option(s, productive_refs, targets)
+            )
+            if len(required) + terminating_opt < min_props:
+                addl = obj.get("additionalProperties", True)
+                if not _has_non_recursive_option(addl, productive_refs, targets):
+                    return False
+        return True
+
+    return True
 
 
 def has_recursive_ref_without_termination(schema: Any) -> bool:
-    """Detect recursive $ref that cannot terminate (no escape + required)."""
+    """Detect direct or mutually recursive local $ref cycles that cannot terminate."""
     if not isinstance(schema, dict):
         return False
-    defs = schema.get("$defs", {})
-    for ref in _collect_refs(schema):
-        if not ref.startswith("#/$defs/"):
-            continue
-        def_name = ref.split("/")[-1]
-        if def_name not in defs:
-            continue
-        def_schema = defs[def_name]
-        for inner_ref in _collect_refs(def_schema):
-            if inner_ref != ref:
-                continue
-            # Self-reference found – check if there is a non-recursive way out.
-            if _has_non_recursive_option(def_schema):
-                continue
-            # No escape route – check whether the recursive prop is required.
-            required = set(def_schema.get("required", []))
-            props = def_schema.get("properties", {})
-            for prop_name, prop_schema in props.items():
-                if ref in _collect_refs(prop_schema) and prop_name in required:
-                    return True
-    return False
+    local_refs = {
+        r for r in _collect_refs(schema) if isinstance(r, str) and r.startswith("#")
+    }
+    if not local_refs:
+        return False
+    targets: dict[str, dict[str, Any]] = {}
+    for ref in local_refs:
+        target = _resolve_local_pointer(schema, ref)
+        if isinstance(target, dict):
+            targets[ref] = target
+    if not targets:
+        return False
+
+    recursive_refs = {
+        ref for ref, target in targets.items() if ref in _reachable_refs(target, targets)
+    }
+    if not recursive_refs:
+        return False
+
+    # Least fixed point: compute which recursive refs can derive a finite instance.
+    productive = set(targets) - recursive_refs
+    changed = True
+    while changed:
+        changed = False
+        for ref in recursive_refs:
+            if ref not in productive and _has_non_recursive_option(
+                targets[ref], productive, targets
+            ):
+                productive.add(ref)
+                changed = True
+
+    return any(ref not in productive for ref in recursive_refs)
 
 
 def has_exotic_property_keys(schema: Any) -> bool:

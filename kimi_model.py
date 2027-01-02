@@ -504,7 +504,7 @@ class KimiAPI(OpenAICompatibleAPI):
                             tool_calls_map[idx]["id"] = tc.id
                         if tc.function:
                             if tc.function.name:
-                                tool_calls_map[idx]["name"] = tc.function.name
+                                tool_calls_map[idx]["name"] += tc.function.name
                             if tc.function.arguments:
                                 tool_calls_map[idx]["arguments"] += tc.function.arguments
 
@@ -530,7 +530,7 @@ class KimiAPI(OpenAICompatibleAPI):
                     type="function",
                     function=Function(name=tc["name"], arguments=tc["arguments"]),
                 )
-                for tc in sorted(tool_calls_map.values(), key=lambda x: x["id"])
+                for _, tc in sorted(tool_calls_map.items())
             ]
 
         # Build message

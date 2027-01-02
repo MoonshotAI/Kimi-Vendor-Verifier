@@ -206,8 +206,9 @@ def _parse_judge_score(response: str) -> int:
     """Parse the 3-level score; official code truncates with int(): 0.5 -> 0."""
     try:
         obj = json.loads(response)
-        return int(float(obj.get("score", 0)))
-    except (json.JSONDecodeError, TypeError, ValueError):
+        if isinstance(obj, dict):
+            return int(float(obj.get("score", 0)))
+    except (json.JSONDecodeError, TypeError, ValueError, OverflowError):
         pass
 
     json_match = re.search(r'\{[^}]*"score"\s*:\s*([\d.]+)[^}]*\}', response)
@@ -230,7 +231,8 @@ def _parse_judge_score(response: str) -> int:
 def _parse_float_score(response: str) -> float:
     try:
         obj = json.loads(response)
-        return float(obj.get("score", 0.0))
+        if isinstance(obj, dict):
+            return float(obj.get("score", 0.0))
     except (json.JSONDecodeError, TypeError, ValueError):
         pass
     match = re.search(r'"score"\s*:\s*([\d.]+)', response)
